@@ -394,22 +394,34 @@ def write_WTD_from_df(df: pd.DataFrame,
                       lon: float,
                       elev: float = 0.0):
     """
-    Write a single multi-year DSSAT .WTD file (used by write_SNX.py).
+    Write a single multi-year DSSAT .WTD file (used by read_WTD / write_SNX.py).
 
-    Format: YYYYDOY  SRAD  TMAX  TMIN  RAIN
+    FORMAT MATCHES existing SIMAGRI WTD files (AWAS.WTD, MELK.WTD, etc.):
+    - 365 rows for non-leap years (DOY 1-365)
+    - 366 rows for leap years (DOY 1-366, Feb 29 = DOY 60 IS included)
+
+    The historical.py read_WTD() function internally removes exactly one row per
+    leap year (it removes DOY 29 of each leap year) and then reshapes to
+    (obs_yrs, 365).  Since that is what the existing files contain, we write
+    all rows without any DOY manipulation so the file format is identical.
+
+    Header format matches existing files:
+        @  DATE  SRAD  TMAX  TMIN  RAIN
     """
     dssat_path = pathlib.Path(dssat_path)
     fname = dssat_path / f"{station.upper()[:4]}.WTD"
 
     with open(fname, "w") as fw:
-        fw.write(f"DATE     SRAD  TMAX  TMIN  RAIN\n")
+        fw.write("@  DATE  SRAD  TMAX  TMIN  RAIN\n")
         for _, row in df.iterrows():
-            yr_doy = int(row["year"]) * 1000 + int(row["doy"])
+            yr  = int(row["year"])
+            doy = int(row["doy"])
+            yr_doy = yr * 1000 + doy
             srad = row["srad"] if not math.isnan(row["srad"]) else -99.0
             tmax = row["tmax"] if not math.isnan(row["tmax"]) else -99.0
             tmin = row["tmin"] if not math.isnan(row["tmin"]) else -99.0
             rain = row["rain"] if not math.isnan(row["rain"]) else 0.0
-            fw.write(f"{yr_doy:7d} {srad:5.1f} {tmax:5.1f} {tmin:5.1f} {rain:5.1f}\n")
+            fw.write(f"{yr_doy:7d} {srad:5.1f} {tmax:5.1f} {tmin:5.1f} {rain:5.1f} \n")
 
     logger.info(f"Wrote WTD file: {fname}")
 
