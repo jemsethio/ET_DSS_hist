@@ -94,9 +94,29 @@ def spatial_location_card() -> html.Div:
     - Status text (lat/lon/station code)
     - Hidden dcc.Store components
 
+    Admin-1 options are pre-loaded at layout-build time from the local
+    GeoPackage (fast, cached) so the dropdown is immediately populated
+    without needing a callback.  A default region ("Oromia") is pre-selected
+    so the Admin-2 cascade fires automatically on page load.
+
     This entire block should be inserted in place of the static station
     FormGroup in the simulation input form.
     """
+    # Pre-load Admin-1 options at layout-build time (fast – lru_cache)
+    # This avoids the prevent_initial_call=True problem with the old
+    # Input("...", "id") trigger pattern.
+    try:
+        from shared.spatial_location import get_level1_options
+        _admin1_opts = get_level1_options(COUNTRY)
+    except Exception:
+        _admin1_opts = []
+
+    # Default region: first option alphabetically (usually "Addis Ababa") or
+    # "Oromia" if available — Oromia is the largest & most commonly used region
+    _default_region = "Oromia"
+    if _admin1_opts and _default_region not in [o["value"] for o in _admin1_opts]:
+        _default_region = _admin1_opts[0]["value"]
+
     return html.Div([
         # ── Hidden stores ────────────────────────────────────────────────
         dcc.Store(id="loc-lat-store"),
@@ -118,21 +138,22 @@ def spatial_location_card() -> html.Div:
                     ], className="py-2", xl=9),
                 ], row=True),
 
-                # Admin-1
+                # Admin-1  — options pre-loaded, default value set so cascade fires
                 dbc.FormGroup([
                     dbc.Label("Region (Admin-1)", html_for="loc-admin1-dropdown",
                               sm=3, className="p-2", align="start"),
                     dbc.Col([
                         dcc.Dropdown(
                             id="loc-admin1-dropdown",
-                            options=[],
+                            options=_admin1_opts,          # <── pre-loaded here
+                            value=_default_region,         # <── triggers cascade
                             placeholder="Select region…",
                             clearable=False,
                         ),
                     ], className="py-2", xl=9),
                 ], row=True),
 
-                # Admin-2
+                # Admin-2  — options populated by cascade callback
                 dbc.FormGroup([
                     dbc.Label("Zone (Admin-2)", html_for="loc-admin2-dropdown",
                               sm=3, className="p-2", align="start"),
@@ -146,7 +167,7 @@ def spatial_location_card() -> html.Div:
                     ], className="py-2", xl=9),
                 ], row=True),
 
-                # Admin-3
+                # Admin-3  — options populated by cascade callback
                 dbc.FormGroup([
                     dbc.Label("Woreda (Admin-3)", html_for="loc-admin3-dropdown",
                               sm=3, className="p-2", align="start"),
@@ -208,18 +229,13 @@ def register_spatial_callbacks(app):
     from shared.spatial_location import (
         get_level1_options, get_level2_options, get_level3_options,
         get_best_centroid, make_station_code, build_location_map,
+        get_woreda_station_code, load_boundaries,
     )
 
-    # ── 1. Populate Admin-1 on page load ─────────────────────────────────
-    @app.callback(
-        Output("loc-admin1-dropdown", "options"),
-        Input("loc-admin1-dropdown", "id"),   # fires once on component mount
-    )
-    def populate_admin1(_):
-        opts = get_level1_options(COUNTRY)
-        return opts
-
-    # ── 2. Cascade Admin-1 → Admin-2 ─────────────────────────────────────
+    # ── 1. Cascade Admin-1 → Admin-2 ─────────────────────────────────────
+    # Note: Admin-1 options are pre-loaded in the layout (no callback needed).
+    # Because the layout sets a default admin1 value ("Oromia"), Dash fires
+    # this callback on page load automatically — no prevent_initial_call needed.
     @app.callback(
         Output("loc-admin2-dropdown", "options"),
         Output("loc-admin2-dropdown", "value"),
@@ -227,11 +243,11 @@ def register_spatial_callbacks(app):
     )
     def populate_admin2(admin1):
         if not admin1:
-            raise PreventUpdate
+            return [], None
         opts = get_level2_options(COUNTRY, admin1)
         return opts, (opts[0]["value"] if opts else None)
 
-    # ── 3. Cascade Admin-2 → Admin-3 ─────────────────────────────────────
+    # ── 2. Cascade Admin-2 → Admin-3 ─────────────────────────────────────
     @app.callback(
         Output("loc-admin3-dropdown", "options"),
         Output("loc-admin3-dropdown", "value"),
@@ -240,7 +256,7 @@ def register_spatial_callbacks(app):
     )
     def populate_admin3(admin2, admin1):
         if not admin2:
-            raise PreventUpdate
+            return [], None
         opts = get_level3_options(COUNTRY, admin2)
         return opts, (opts[0]["value"] if opts else None)
 
@@ -263,13 +279,36 @@ def register_spatial_callbacks(app):
             fig = build_location_map(COUNTRY, None, None, "")
             return fig, None, None, None, "Select a location above."
 
-        station_code = make_station_code(admin_name)
+        # ── Station code: use pre-computed code at ADM3 level (from notebook) ──
+        # This ensures the station code matches the WTD/WTH files written by
+        # notebooks/ET_data_prep.ipynb Cell 2, which used make_unique_station_codes()
+        # with collision resolution.
+        if level == 3 and admin3:
+            try:
+                adm3_gdf = load_boundaries(COUNTRY, 3)
+                row = adm3_gdf[adm3_gdf["adm3_name"].str.strip() == admin3.strip()]
+                if not row.empty:
+                    adm3_id = row["adm3_id"].iloc[0]
+                    station_code = get_woreda_station_code(adm3_id)
+                else:
+                    station_code = make_station_code(admin_name)
+            except Exception:
+                station_code = make_station_code(admin_name)
+        else:
+            station_code = make_station_code(admin_name)
+
         level_label = {1: "Region", 2: "Zone", 3: "Woreda"}.get(level, "")
+
+        # ── Check if pre-computed WTD exists ──────────────────────────────────
+        wtd_path = pathlib.Path(DSSAT_PATH) / f"{station_code}.WTD"
+        wtd_status = " ✓ WTD ready" if wtd_path.exists() else ""
+
         info = html.Span([
             html.B(f"{level_label}: "), f"{admin_name} | ",
             html.B("Lat: "), f"{lat:.4f}°N | ",
             html.B("Lon: "), f"{lon:.4f}°E | ",
             html.B("Station code: "), station_code,
+            html.Span(wtd_status, style={"color": "#28a745", "fontWeight": "bold"}),
         ])
         fig = build_location_map(COUNTRY, lat, lon, admin_name, admin1)
         return fig, lat, lon, station_code, info
@@ -298,52 +337,95 @@ def register_spatial_callbacks(app):
         admin_name = admin3 or admin2 or admin1 or "unknown"
         messages = []
 
-        # ── A: Weather extraction ─────────────────────────────────────
-        ncdf_path = pathlib.Path(NCDF_DIR)
-        if ncdf_path.exists() and any(ncdf_path.iterdir()):
-            try:
-                from shared.weather_extractor import extract_and_write_WTH
-                n_years = extract_and_write_WTH(
-                    ncdf_dir=str(ncdf_path),
-                    dssat_path=DSSAT_PATH,
+        # ── A: Weather — check pre-computed WTD first (from notebook) ────────
+        wtd_path = pathlib.Path(DSSAT_PATH) / f"{station_code}.WTD"
+        wth_count = len(list(pathlib.Path(DSSAT_PATH).glob(f"{station_code}*.WTH")))
+
+        if wtd_path.exists() and wtd_path.stat().st_size > 1_000:
+            # Pre-computed by notebooks/ET_data_prep.ipynb — use directly
+            n_yrs = wth_count
+            messages.append(
+                f"✅ Pre-computed weather ready: {station_code}.WTD "
+                f"({n_yrs} WTH files, 1981–2023, NASA POWER)"
+            )
+            wth_ready = True
+        else:
+            # Fallback: try to extract from netCDF files
+            ncdf_path = pathlib.Path(NCDF_DIR)
+            if ncdf_path.exists() and any(ncdf_path.iterdir()):
+                try:
+                    from shared.weather_extractor import extract_and_write_WTH
+                    n_years = extract_and_write_WTH(
+                        ncdf_dir=str(ncdf_path),
+                        dssat_path=DSSAT_PATH,
+                        lat=float(lat),
+                        lon=float(lon),
+                        station=station_code,
+                        start_year=HIST_START_YEAR,
+                        end_year=HIST_END_YEAR,
+                    )
+                    messages.append(
+                        f"✅ Weather extracted from netCDF: {n_years} years "
+                        f"({HIST_START_YEAR}–{HIST_END_YEAR})"
+                    )
+                    wth_ready = True
+                except Exception as e:
+                    logger.error(f"Weather extraction failed: {e}")
+                    messages.append(f"⚠️ Weather extraction failed: {str(e)[:120]}")
+                    wth_ready = False
+            else:
+                messages.append(
+                    f"ℹ️ No pre-computed weather for {station_code}. "
+                    f"Run notebooks/ET_data_prep.ipynb (Cell 2) to generate weather files, "
+                    f"or place AgERA5/CHIRPS netCDF files in {NCDF_DIR}."
+                )
+                wth_ready = False
+
+        # ── B: Soil profile — check woreda index first (from notebook) ──
+        soil_id = None
+        try:
+            # Try to get pre-computed soil_id from woreda index
+            pre_soil_id = None
+            if admin3:
+                try:
+                    from shared.spatial_location import load_boundaries, get_woreda_info
+                    adm3_gdf = load_boundaries(COUNTRY, 3)
+                    row = adm3_gdf[adm3_gdf["adm3_name"].str.strip() == admin3.strip()]
+                    if not row.empty:
+                        adm3_id = row["adm3_id"].iloc[0]
+                        info = get_woreda_info(adm3_id)
+                        pre_soil_id = info.get("soil_id")
+                except Exception:
+                    pass
+
+            if pre_soil_id:
+                # Verify the soil_id exists in the dynamic SOL file
+                dynamic_sol = pathlib.Path(DSSAT_PATH) / DYNAMIC_SOL
+                if dynamic_sol.exists():
+                    with open(str(dynamic_sol)) as fh:
+                        if f"*{pre_soil_id}" in fh.read():
+                            soil_id = pre_soil_id
+                            messages.append(
+                                f"✅ Pre-computed soil profile: ID={soil_id} "
+                                f"(from ET_data_prep notebook)"
+                            )
+
+            if soil_id is None:
+                # Fallback: build soil profile on the fly from SoilGrids
+                from shared.soil_builder import prepare_dssat_soil
+                soil_id, profile = prepare_dssat_soil(
                     lat=float(lat),
                     lon=float(lon),
-                    station=station_code,
-                    start_year=HIST_START_YEAR,
-                    end_year=HIST_END_YEAR,
+                    dssat_path=DSSAT_PATH,
+                    country="ET",
+                    admin_name=admin_name,
+                    sol_filename=DYNAMIC_SOL,
                 )
+                n_lyrs = profile["n_layers"]
                 messages.append(
-                    f"✅ Weather files written: {n_years} years ({HIST_START_YEAR}–{HIST_END_YEAR})"
+                    f"✅ Soil profile built: ID={soil_id}, {n_lyrs} layers "
+                    f"(texture: {profile['texture']})"
                 )
-                wth_ready = True
-            except Exception as e:
-                logger.error(f"Weather extraction failed: {e}")
-                messages.append(f"⚠️ Weather: {str(e)[:120]}")
-                wth_ready = False
-        else:
-            messages.append(
-                f"ℹ️ No netCDF files found in {NCDF_DIR}. "
-                f"Place AgERA5/CHIRPS files there for automatic weather extraction. "
-                f"Using pre-existing WTH files if available."
-            )
-            wth_ready = True   # allow simulation to proceed with existing WTH
-
-        # ── B: Soil profile ───────────────────────────────────────────
-        try:
-            from shared.soil_builder import prepare_dssat_soil
-            soil_id, profile = prepare_dssat_soil(
-                lat=float(lat),
-                lon=float(lon),
-                dssat_path=DSSAT_PATH,
-                country="ET",
-                admin_name=admin_name,
-                sol_filename=DYNAMIC_SOL,
-            )
-            n_lyrs = profile["n_layers"]
-            messages.append(
-                f"✅ Soil profile ready: ID={soil_id}, {n_lyrs} layers "
-                f"(texture: {profile['texture']})"
-            )
         except Exception as e:
             logger.error(f"Soil preparation failed: {e}")
             messages.append(f"⚠️ Soil: {str(e)[:120]}")

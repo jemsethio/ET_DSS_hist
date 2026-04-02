@@ -64,14 +64,25 @@ GENERIC_VARS = {
 
 
 # ---------------------------------------------------------------------------
-# Elevation helper
+# Elevation helper  (local DEM first, open-elevation API as fallback)
 # ---------------------------------------------------------------------------
 
 def get_elevation(lat: float, lon: float) -> float:
     """
-    Fetch elevation (metres) at (lat, lon) from open-elevation.com.
-    Returns 0.0 on failure.
+    Return elevation in metres at (lat, lon).
+
+    Uses the local AWS Terrain Tiles DEM GeoTIFF (data/elevation/ethiopia_dem_z7.tif)
+    via shared.elevation_lookup.  Falls back to open-elevation.com API if the
+    local file is unavailable or the coordinates are out of bounds.
+
+    Returns 0.0 on complete failure.
     """
+    try:
+        from shared.elevation_lookup import get_elevation as _local_elev
+        return _local_elev(lat, lon)
+    except ImportError:
+        pass
+    # Legacy fallback: open-elevation API
     try:
         url = f"https://api.open-elevation.com/api/v1/lookup?locations={lat},{lon}"
         r = requests.get(url, timeout=10)

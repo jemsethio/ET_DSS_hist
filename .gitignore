@@ -1,0 +1,20 @@
+data/yield_hist/hvstat_africa_v1.0.csv
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Generated weather files (produced by notebooks/ET_data_prep.ipynb Cell 2)
+# The 3 test WTD/WTH files (ADKE, AKKA, ARAD) are committed as examples.
+# All other woreda WTD/WTH files are generated on demand.
+# Uncomment to track all generated files:
+# !TEST_ET/*.WTD
+# !TEST_ET/*.WTH
+
+# Large binary data (not needed in git)
+data/fews_shp/ET_Admin_2023.zip
+
+# Validation report (generated, not source)
+data/ET_prep_validation.csv
