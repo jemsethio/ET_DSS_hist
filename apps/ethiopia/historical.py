@@ -1164,7 +1164,6 @@ def show_hide_table(visibility_state):
         return {}   
     if visibility_state == "No_fert":
         return {"display": "none"}
-#==============================================================
 #call back to "show/hide" irrigation options
 @app.callback([Output("irrig-table-Comp", component_property="style"),
               Output("autoirrig-table-Comp", component_property="style")],
@@ -2358,7 +2357,19 @@ def writeSNX_main_hist(Wdir_path,station,start_year,end_year,planting_date,crop,
         fw.write(temp_str)
     # ================write *FIELDS
     # Get soil info from *.SOL
-    SOL_file = path.join(Wdir_path, "ET.SOL")
+    # Try dynamic soil file first (written by soil_builder), then fall back to static ET.SOL
+    _dynamic_sol = path.join(Wdir_path, "ET_dynamic.SOL")
+    _static_sol   = path.join(Wdir_path, "ET.SOL")
+    if path.exists(_dynamic_sol):
+        # Check if the requested soil_id is in the dynamic file
+        with open(_dynamic_sol, "r") as _f:
+            _content = _f.read()
+        if f"*{ID_SOIL}" in _content:
+            SOL_file = _dynamic_sol
+        else:
+            SOL_file = _static_sol
+    else:
+        SOL_file = _static_sol
     # soil_depth, wp, fc, nlayer = get_soil_IC(SOL_file, ID_SOIL)
     soil_depth, wp, fc, nlayer, SLTX = get_soil_IC(SOL_file, ID_SOIL)
     SLDP = repr(soil_depth[-1])

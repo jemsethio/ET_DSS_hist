@@ -64,10 +64,13 @@ NCDF_DIR = os.environ.get(
     str(pathlib.Path(__file__).parent.parent.parent / "data" / "netcdf")
 )
 
-# DSSAT working directory (where .WTH, .WTD, .SOL files are written)
+# DSSAT working directory — this must point to the directory where DSSAT actually
+# runs (i.e., the directory that contains dscsm047, TEMP_ET*.SNX, ET.SOL, etc.).
+# For the ET_DSS_hist_Linux branch this is TEST_ET/.
+# Override at runtime by setting SIMAGRI_DSSAT_PATH env var in the Docker container.
 DSSAT_PATH = os.environ.get(
     "SIMAGRI_DSSAT_PATH",
-    str(pathlib.Path(__file__).parent.parent.parent / "DSSAT" / "dssat-base-files")
+    str(pathlib.Path(__file__).parent.parent.parent / "TEST_ET")
 )
 
 # Name of the dynamic .SOL file that accumulates per-location soil profiles
