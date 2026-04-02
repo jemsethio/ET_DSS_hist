@@ -6,6 +6,7 @@ import pathlib
 import re
 import base64
 import io
+import sys
 
 import dash
 import dash_html_components as html
@@ -27,6 +28,21 @@ import datetime    #to convert date to doy or vice versa
 import calendar
 
 import graph
+
+# ---------------------------------------------------------------------------
+# Ensure shared/ is on the Python path so spatial/weather/soil modules import
+# ---------------------------------------------------------------------------
+_ROOT = pathlib.Path(__file__).parent.parent.parent.resolve()
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+# Import spatial location selector card and callback registrar
+from apps.ethiopia.spatial_patch import (
+    spatial_location_card,
+    register_spatial_callbacks,
+    NCDF_DIR,
+    COUNTRY as SPATIAL_COUNTRY,
+)
 
 sce_col_names=[ "sce_name", "Crop", "Cultivar","stn_name", "PltDate", "FirstYear", "LastYear", "soil","iH2O","iNO3", "plt_density", "TargetYr",
                 "Fert_1_DOY","N_1_Kg", "Fert_2_DOY","N_2_Kg","Fert_3_DOY","N_3_Kg","Fert_4_DOY","N_4_Kg", 
@@ -64,61 +80,11 @@ layout = html.Div([
                   ],
                   row=True
                   ),
-                  dbc.FormGroup([ # Station
-                    dbc.Label("2) Station", html_for="ETstation", sm=3, className="p-2", align="start", ),
-                    dbc.Col([
-                      dcc.Dropdown(
-                      id="ETstation",
-                      options=[
-                        {"label": "Melkasa", "value": "MELK"},
-                        {"label": "Mieso", "value": "MEIS"},
-                        {"label": "Awassa", "value": "AWAS"},
-                        {"label": "Asella", "value": "ASEL"},
-                        {"label": "Bako", "value": "BAKO"},
-                        {"label": "Mahoni", "value": "MAHO"},
-                        {"label": "Kobo", "value": "KOBO"},
-                        {"label": "Melkasa", "value": "MELK"}, #centroids of zones
-                        {"label": "Addis Ababa", "value": "1401"},
-                        {"label": "Amhara-North Gonder", "value": "0301"},
-                        {"label": "Amhara-South Gonder", "value": "0302"},
-                        {"label": "Amhara-North Wollo", "value": "0303"},
-                        {"label": "Amhara-South Wollo", "value": "0304"},
-                        {"label": "Amhara-North Shewa", "value": "0305"},
-                        {"label": "Amhara-East Gojam", "value": "0306"},
-                        {"label": "Amhara-West Gojam", "value": "0307"},
-                        {"label": "Amhara-Wag Himra", "value": "0308"},
-                        {"label": "Amhara-Oromia", "value": "0310"},
-                        {"label": "Amhara-Special Woreda", "value": "0312"},
-                        {"label": "Oromia-West Shewa", "value": "0405"},
-                        {"label": "Oromia-North Shewa", "value": "0406"},
-                        {"label": "Oromia-East Shewa", "value": "0407"},
-                        {"label": "Oromia-Arsi", "value": "0408"},
-                        {"label": "Oromia-West Harerge", "value": "0409"},
-                        {"label": "Oromia-South West Shewa", "value": "0413"},
-                        {"label": "Oromia-West Arsi", "value": "0417"},
-                        {"label": "Oromia-Horo Guduru", "value": "0419"},
-                        {"label": "SNNPR-Gurage", "value": "0701"},
-                        {"label": "SNNPR-Hadiya", "value": "0702"},
-                        {"label": "SNNPR-KT", "value": "0703"},
-                        {"label": "SNNPR-Sidama", "value": "0704"},
-                        {"label": "SNNPR-Wolayita", "value": "0706"},
-                        {"label": "SNNPR-Selti", "value": "0720"},
-                        {"label": "Tigray-North Western", "value": "0101"},
-                        {"label": "Tigray-Central", "value": "0102"},
-                        {"label": "Tigray-Eastern", "value": "0103"},
-                        {"label": "Tigray-Southern", "value": "0104"},
-                        {"label": "Tigray-Western", "value": "0105"}
-                      ],
-                      value="MELK",
-                      clearable=False,
-                      ),
-                    ],
-                    className="py-2",
-                    xl=9,
-                    ),
-                  ],
-                  row=True
-                  ),
+                  # ── Spatial Location Selector (replaces static station dropdown) ──
+                  # Provides Country→Admin1→Admin2→Admin3 cascading dropdowns,
+                  # an interactive map, and buttons to prepare weather & soil files
+                  # on-the-fly from netCDF data and SoilGrids API.
+                  spatial_location_card(),
                   dbc.FormGroup([ # Crop
                     dbc.Label("3) Crop", html_for="crop-radio", sm=3, className="p-2", align="start", ),
                     dbc.Col([
@@ -200,27 +166,53 @@ layout = html.Div([
                   dbc.FormGroup([ # Soil Type
                     dbc.Label("8) Soil Type", html_for="ETsoil", sm=3, className="p-2", align="start", ),
                     dbc.Col([
-                      dcc.Dropdown(
-                        id="ETsoil", 
+                      # Source selector: dynamic (SoilGrids) or manual (static profiles)
+                      dcc.RadioItems(
+                        id="soil-source-radio",
                         options=[
-                          {"label": "ETET000010(AWAS,L)", "value": "ETET000010"},
-                          {"label": "ETET000_10(AWAS,L, shallow)", "value": "ETET000_10"},
-                          {"label": "ETET000011(BAKO,C)", "value": "ETET000011"},
-                          {"label": "ETET001_11(BAKO,C,shallow)", "value": "ETET001_11"},
-                          {"label": "ETET000018(MELK,L)", "value": "ETET000018"},
-                          {"label": "ETET001_18(MELK,L,shallow)", "value": "ETET001_18"},
-                          {"label": "ETET000015(KULU,C)", "value": "ETET000015"},
-                          {"label": "ETET001_15(KULU,C,shallow)", "value": "ETET001_15"},
-                          {"label": "ET00990066(MAHO,C)", "value": "ET00990066"},
-                          {"label": "ET00990_66(MAHO,C,shallow)", "value": "ET00990_66"},
-                          {"label": "ET00920067(KOBO,CL)", "value": "ET00920067"},
-                          {"label": "ET00920_67(KOBO,CL,shallow)", "value": "ET00920_67"},
-                          {"label": "ETET000022(MIES, C)", "value": "ETET000022"},
-                          {"label": "ETET001_22(MIES, C, shallow", "value": "ETET001_22"},
+                          {"label": " Dynamic (SoilGrids – from selected location)", "value": "dynamic"},
+                          {"label": " Manual (choose a fixed soil profile)", "value": "manual"},
                         ],
-                        value="ETET001_18",
-                        clearable=False,
+                        value="dynamic",
+                        labelStyle={"display": "block", "marginBottom": "4px"},
+                        className="mb-2",
                       ),
+                      # Dynamic soil display – filled by spatial callbacks
+                      html.Div([
+                        html.Small(
+                          id="dynamic-soil-info",
+                          className="text-info",
+                          children="Soil profile will be fetched automatically when you click "
+                                   "'Prepare Weather & Soil for Selected Location' above.",
+                        ),
+                        # Hidden input so callbacks that read "ETsoil" still work
+                        # Its value is updated programmatically by the soil-source callback
+                        dcc.Input(id="ETsoil", type="hidden", value=""),
+                      ], id="dynamic-soil-div"),
+                      # Manual soil dropdown (hidden when dynamic is selected)
+                      html.Div([
+                        dcc.Dropdown(
+                          id="ETsoil-manual",
+                          options=[
+                            {"label": "ETET000010 (AWAS, Loam)", "value": "ETET000010"},
+                            {"label": "ETET000_10 (AWAS, Loam, shallow)", "value": "ETET000_10"},
+                            {"label": "ETET000011 (BAKO, Clay)", "value": "ETET000011"},
+                            {"label": "ETET001_11 (BAKO, Clay, shallow)", "value": "ETET001_11"},
+                            {"label": "ETET000018 (MELK, Loam)", "value": "ETET000018"},
+                            {"label": "ETET001_18 (MELK, Loam, shallow)", "value": "ETET001_18"},
+                            {"label": "ETET000015 (KULU, Clay)", "value": "ETET000015"},
+                            {"label": "ETET001_15 (KULU, Clay, shallow)", "value": "ETET001_15"},
+                            {"label": "ET00990066 (MAHO, Clay)", "value": "ET00990066"},
+                            {"label": "ET00990_66 (MAHO, Clay, shallow)", "value": "ET00990_66"},
+                            {"label": "ET00920067 (KOBO, Clay Loam)", "value": "ET00920067"},
+                            {"label": "ET00920_67 (KOBO, Clay Loam, shallow)", "value": "ET00920_67"},
+                            {"label": "ETET000022 (MIES, Clay)", "value": "ETET000022"},
+                            {"label": "ETET001_22 (MIES, Clay, shallow)", "value": "ETET001_22"},
+                          ],
+                          value="ETET001_18",
+                          clearable=False,
+                        ),
+                      ], id="manual-soil-div", style={"display": "none"}),
                     ],
                     className="py-2",
                     xl=9,
@@ -1237,13 +1229,17 @@ def download_scenarios(n_clicks, scenario_table):
               Input("write-button-state", "n_clicks"),
               Input("import-sce", "contents"),
               State("import-sce", "filename"),
-              State("ETstation", "value"),
+              # ── Spatial location stores (replaces ETstation) ──
+              State("loc-station-store", "data"),
+              State("loc-soil-store", "data"),
+              State("soil-source-radio", "value"),
+              State("ETsoil-manual", "value"),
+              # ── Existing form fields ──
               State("year1", "value"),
               State("year2", "value"),
               State("pltDate-picker", "date"),
               State("crop-radio", "value"),
               State("cultivar-dropdown", "value"),
-              State("ETsoil", "value"),
               State("ini-H2O", "value"),
               State("ini-NO3", "value"),
               State("plt-density", "value"),
@@ -1283,7 +1279,9 @@ def download_scenarios(n_clicks, scenario_table):
               State("scenario-table","data"),
 )
 def make_sce_table(
-    n_clicks, file_contents, filename, station, start_year, end_year, planting_date, crop, cultivar, soil_type,
+    n_clicks, file_contents, filename,
+    loc_station, loc_soil_id, soil_source, manual_soil_id,
+    start_year, end_year, planting_date, crop, cultivar,
     initial_soil_moisture, initial_soil_no3, planting_density, scenario, target_year,
     fert_app,
     fd1, fN1,
@@ -1310,6 +1308,19 @@ def make_sce_table(
     variable_costs,
     sce_in_table
 ):
+    # ── Resolve station and soil_type from spatial stores ──────────────────
+    # station  : 4-char DSSAT code from loc-station-store (e.g. "ARSI")
+    # soil_type: soil ID – use SoilGrids-derived ID when dynamic, else manual
+    station = loc_station if loc_station else "UNKN"
+    if soil_source == "dynamic":
+        # Use the SoilGrids-derived profile ID stored after "Prepare" button
+        soil_type = loc_soil_id if loc_soil_id else (manual_soil_id or "ETET001_18")
+    else:
+        soil_type = manual_soil_id or "ETET001_18"
+
+    # ── Resolve initial_soil_no3_content alias used in CSV import branch ──
+    initial_soil_no3_content = initial_soil_no3
+
     existing_sces = pd.DataFrame(sce_in_table)
     ctx = dash.callback_context
     if not ctx.triggered:
@@ -2679,3 +2690,49 @@ def read_WTD(fname,firstyear, lastyear):
 #====================================================================
 # End of reading observations (WTD file) into a matrix 
 #====================================================================
+# ============================================================================
+# SPATIAL INTEGRATION CALLBACKS
+# ============================================================================
+
+# ── 1. Show/hide dynamic vs manual soil sections ─────────────────────────────
+@app.callback(
+    Output("dynamic-soil-div", "style"),
+    Output("manual-soil-div", "style"),
+    Input("soil-source-radio", "value"),
+)
+def toggle_soil_source(source):
+    """Show dynamic or manual soil section based on radio selection."""
+    if source == "dynamic":
+        return {"display": "block"}, {"display": "none"}
+    return {"display": "none"}, {"display": "block"}
+
+
+# ── 2. Sync ETsoil hidden input value ────────────────────────────────────────
+@app.callback(
+    Output("ETsoil", "value"),
+    Output("dynamic-soil-info", "children"),
+    Input("loc-soil-store", "data"),
+    Input("soil-source-radio", "value"),
+    Input("ETsoil-manual", "value"),
+)
+def sync_etsoil(loc_soil_id, soil_source, manual_id):
+    """
+    Keep the hidden ETsoil input in sync:
+    - dynamic mode: use loc-soil-store (SoilGrids-derived ID)
+    - manual mode:  use ETsoil-manual dropdown value
+    """
+    if soil_source == "dynamic":
+        if loc_soil_id:
+            info = f"✅ Dynamic soil profile active: {loc_soil_id}  " \
+                   "(fetched from SoilGrids for selected location)"
+        else:
+            info = ("Soil profile will be fetched automatically when you click "
+                    "'Prepare Weather & Soil for Selected Location' above.")
+        return loc_soil_id or "", info
+    else:
+        return manual_id or "ETET001_18", "Manual soil profile selected."
+
+
+# ── 3. Register all spatial-location callbacks (GADM + map + prepare) ────────
+register_spatial_callbacks(app)
+
